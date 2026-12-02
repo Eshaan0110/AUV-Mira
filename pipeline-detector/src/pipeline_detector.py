@@ -620,6 +620,16 @@ def format_tuned_flags(hsv_lower, hsv_upper, enhance_kwargs):
     return " ".join(parts)
 
 
+PAUSED_POLL_MS = 50
+
+
+def tuner_state_key(hsv_lower, hsv_upper, enhance_kwargs):
+    """Hashable snapshot of the tuner settings, to detect slider changes."""
+    return (tuple(int(v) for v in hsv_lower),
+            tuple(int(v) for v in hsv_upper),
+            tuple(sorted(enhance_kwargs.items())))
+
+
 def interpret_key(key, paused):
     """Map a cv2.waitKey code to a playback action.
 
@@ -722,6 +732,8 @@ def main(argv=None):
     frame_count = 0
     detection_count = 0
     new_frame = False
+    force_redraw = False
+    last_state_key = None
     frame = None
 
     while True:
@@ -735,10 +747,16 @@ def main(argv=None):
         else:
             ret = True
         
-        if ret and frame is not None:
-            # Pull current HSV bounds and preprocessing settings from trackbars
-            hsv_lower, hsv_upper, enhance_kwargs = read_tuner_state(
-                cv2.getTrackbarPos)
+        # Pull current HSV bounds and preprocessing settings from trackbars
+        hsv_lower, hsv_upper, enhance_kwargs = read_tuner_state(
+            cv2.getTrackbarPos)
+        state_key = tuner_state_key(hsv_lower, hsv_upper, enhance_kwargs)
+        needs_render = (not paused or new_frame or force_redraw
+                        or state_key != last_state_key)
+
+        if ret and frame is not None and needs_render:
+            last_state_key = state_key
+            force_redraw = False
 
             result = process_frame(frame, aruco_detector,
                                    hsv_lower, hsv_upper, **enhance_kwargs)
@@ -786,13 +804,15 @@ def main(argv=None):
             cv2.imshow('HSV Tuner', tuner_display)
         
         # Handle keyboard
-        key = cv2.waitKey(1 if not paused else 0) & 0xFF
-        
+        # While paused, poll with a short timeout so slider changes re-render
+        key = cv2.waitKey(1 if not paused else PAUSED_POLL_MS) & 0xFF
+
         action = interpret_key(key, paused)
         if action == "quit":
             break
         elif action == "toggle_pause":
             paused = not paused
+            force_redraw = True
             print(f"{'Paused' if paused else 'Resumed'}")
         elif action == "step":
             # Step one frame forward

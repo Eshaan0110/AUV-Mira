@@ -29,6 +29,7 @@ frame, and HSV tuning sliders. Controls:
 - `q` - quit
 - `p` - pause/resume
 - `SPACE` - step one frame forward while paused
+- While paused, moving any slider re-renders the held frame live
 - Adjust the HSV/CLAHE/specular/bilateral sliders to tune yellow detection live
 
 On exit, prints detection stats and the confirmed marker sequence, and

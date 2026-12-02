@@ -18,6 +18,7 @@ from pipeline_detector import (
     process_frame,
     read_tuner_state,
     run_headless,
+    tuner_state_key,
 )
 
 YELLOW_BGR = (0, 255, 255)
@@ -525,3 +526,53 @@ class TestInteractiveLoop:
                         [ord("p"), ord("x"), ord("x"), ord("q")], capsys)
         assert "Frames processed: 1" in out
         assert "Pipeline detections: 1" in out
+
+
+class TestPausedLiveUpdate:
+    def _run(self, monkeypatch, tmp_path, keys, vmin_by_call):
+        video = tmp_path / "in.mp4"
+        write_synthetic_video(video, num_frames=5)
+        key_iter = iter(keys)
+        shows = []
+        calls = {"n": 0}
+        for name in ("namedWindow", "createTrackbar"):
+            monkeypatch.setattr(cv2, name, lambda *a, **k: None)
+        monkeypatch.setattr(cv2, "imshow",
+                            lambda win, img: shows.append(win) if win == "Mask View" else None)
+        base = {"H Min": 20, "H Max": 40, "S Min": 100, "S Max": 255,
+                "V Max": 255, "CLAHE": 0, "Specular": 0, "Bilateral": 0,
+                "Spec V>": 200, "Spec S<": 60, "Close k": 5,
+                "CLAHE clip x10": 20, "CLAHE tile": 8, "Bilat d": 9,
+                "Bilat sigma": 75}
+
+        def get_pos(name, win):
+            if name == "V Min":
+                calls["n"] += 1
+                return vmin_by_call(calls["n"])
+            return base[name]
+
+        monkeypatch.setattr(cv2, "getTrackbarPos", get_pos)
+        monkeypatch.setattr(cv2, "waitKey", lambda delay: next(key_iter, ord("q")))
+        monkeypatch.chdir(tmp_path)
+        pipeline_detector.main([str(video), "--no-clahe"])
+        return len(shows)
+
+    def test_unchanged_sliders_do_not_rerender_while_paused(self, monkeypatch, tmp_path):
+        # frame render, pause redraw, then two idle polls, quit
+        n = self._run(monkeypatch, tmp_path,
+                      [ord("p"), 255, 255, ord("q")], lambda i: 100)
+        assert n == 2
+
+    def test_slider_change_rerenders_while_paused(self, monkeypatch, tmp_path):
+        n = self._run(monkeypatch, tmp_path,
+                      [ord("p"), 255, 255, ord("q")],
+                      lambda i: 100 if i < 4 else 120)
+        assert n == 3
+
+
+def test_tuner_state_key_changes_with_settings():
+    lo, hi = np.array([1, 2, 3]), np.array([4, 5, 6])
+    base = tuner_state_key(lo, hi, {"close_k": 5})
+    assert base == tuner_state_key(lo.copy(), hi.copy(), {"close_k": 5})
+    assert base != tuner_state_key(lo, hi, {"close_k": 7})
+    assert base != tuner_state_key(np.array([1, 2, 4]), hi, {"close_k": 5})
